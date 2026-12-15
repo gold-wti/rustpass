@@ -214,7 +214,7 @@ pub fn danger_button(armed: bool) -> impl Fn(&Theme, button::Status) -> button::
 
 pub fn clean_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let border_color = match status {
-        text_input::Status::Focused => BORDER_FOCUS,
+        text_input::Status::Focused { .. } => BORDER_FOCUS,
         text_input::Status::Hovered => BORDER_FOCUS.scale_alpha(0.45),
         _ => BORDER_SUBTLE,
     };
@@ -234,7 +234,7 @@ pub fn clean_input(_theme: &Theme, status: text_input::Status) -> text_input::St
 
 pub fn clean_editor(_theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let border_color = match status {
-        text_editor::Status::Focused => BORDER_FOCUS,
+        text_editor::Status::Focused { .. } => BORDER_FOCUS,
         text_editor::Status::Hovered => BORDER_FOCUS.scale_alpha(0.45),
         _ => BORDER_SUBTLE,
     };
@@ -245,7 +245,6 @@ pub fn clean_editor(_theme: &Theme, status: text_editor::Status) -> text_editor:
             width: 1.0,
             radius: 6.0.into(),
         },
-        icon: TEXT_MUTED,
         placeholder: TEXT_MUTED,
         value: TEXT_PRIMARY,
         selection: ACCENT_PRIMARY.scale_alpha(0.35),

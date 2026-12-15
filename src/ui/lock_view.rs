@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, row, text_input, Space};
+use iced::widget::{button, column, container, row, text_input, Id, Space};
 use iced::{Alignment, Element, Fill, Length};
 use std::path::Path;
 
@@ -38,7 +38,7 @@ pub fn view_lock<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
         },
         props.password_input,
     )
-    .id(text_input::Id::new(LOCK_PWD_ID))
+    .id(Id::new(LOCK_PWD_ID))
     .secure(true)
     .padding([10, 14])
     .size(15)
@@ -62,14 +62,14 @@ pub fn view_lock<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
         .spacing(10)
         .align_y(Alignment::Center),
         txt(subtitle_str).size(13).color(TEXT_SECONDARY),
-        Space::with_height(8),
+        Space::new().height(8),
         pwd_field,
     ]
     .spacing(10);
 
     if !props.vault_exists {
         let mut confirm_field = text_input("再次输入确认主密码...", props.confirm_input)
-            .id(text_input::Id::new(LOCK_CONFIRM_ID))
+            .id(Id::new(LOCK_CONFIRM_ID))
             .secure(true)
             .padding([10, 14])
             .size(15)
@@ -118,9 +118,9 @@ pub fn view_lock<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
     };
 
     form_col = form_col
-        .push(Space::with_height(4))
+        .push(Space::new().height(4))
         .push(submit_btn)
-        .push(Space::with_height(6))
+        .push(Space::new().height(6))
         .push(
             txt(path_display)
                 .size(11)

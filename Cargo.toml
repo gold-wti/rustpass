@@ -1,6 +1,6 @@
 [package]
 name = "rpass"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "极简、轻量、安全的纯 Rust 密码管理器"
 
@@ -8,7 +8,7 @@ description = "极简、轻量、安全的纯 Rust 密码管理器"
 argon2 = "0.5"
 arboard = "3.4"
 chacha20poly1305 = "0.10"
-iced = { version = "0.13", features = ["tokio", "advanced"] }
+iced = { version = "0.14", features = ["tokio", "advanced"] }
 libc = "0.2"
 postcard = { version = "1.1", features = ["alloc"] }
 rand = "0.8"

@@ -1,5 +1,5 @@
 use iced::keyboard::{key::Named, Key};
-use iced::widget::{button, column, container, row, scrollable, text, text_editor, text_input, Space};
+use iced::widget::{button, column, container, row, scrollable, text, text_editor, text_input, Id, Space};
 use iced::{Alignment, Element, Fill, Font, Length};
 use std::collections::HashSet;
 use std::path::Path;
@@ -59,7 +59,7 @@ pub fn view_vault<'a>(props: VaultViewProps<'a>) -> Element<'a, Message> {
 
     let mut search_bar = row![
         text_input(search_placeholder, props.search_query)
-            .id(text_input::Id::new(SEARCH_INPUT_ID))
+            .id(Id::new(SEARCH_INPUT_ID))
             .on_input(Message::SearchChanged)
             .on_submit(Message::SubmitPrimaryCopy)
             .padding([8, 12])
@@ -525,7 +525,7 @@ fn render_editor_row<'a>(draft: &'a DraftEntry, is_new: bool) -> Element<'a, Mes
     let badge = if is_new { "新增" } else { "编辑" };
 
     let title_in = text_input("名称 / 网站 (必填)", &draft.title)
-        .id(text_input::Id::new(EDITOR_TITLE_ID))
+        .id(Id::new(EDITOR_TITLE_ID))
         .on_input(Message::DraftTitleChanged)
         .on_submit(Message::SaveDraft)
         .padding([7, 10])
@@ -585,7 +585,7 @@ fn render_editor_row<'a>(draft: &'a DraftEntry, is_new: bool) -> Element<'a, Mes
     container(
         row![
             txt(badge).size(12).color(ACCENT_PRIMARY),
-            Space::with_width(2),
+            Space::new().width(2),
             title_in,
             user_in,
             pwd_group,
@@ -739,7 +739,7 @@ fn render_command_editor_card<'a>(draft: &'a CommandDraft, is_new: bool) -> Elem
     let badge = if is_new { "新增命令" } else { "编辑命令" };
 
     let title_in = text_input("名称 / 用途 (如：清理悬空镜像)", &draft.title)
-        .id(text_input::Id::new(CMD_EDITOR_TITLE_ID))
+        .id(Id::new(CMD_EDITOR_TITLE_ID))
         .on_input(Message::CommandDraftTitleChanged)
         .on_submit(Message::SaveCommandDraft)
         .padding([7, 10])
@@ -775,7 +775,7 @@ fn render_command_editor_card<'a>(draft: &'a CommandDraft, is_new: bool) -> Elem
 
     let top_row = row![
         txt(badge).size(12).color(ACCENT_PRIMARY),
-        Space::with_width(2),
+        Space::new().width(2),
         title_in,
         cat_in,
         note_in,

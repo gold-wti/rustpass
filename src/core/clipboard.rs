@@ -4,6 +4,8 @@ use zeroize::Zeroizing;
 
 #[cfg(target_os = "macos")]
 use arboard::SetExtApple;
+#[cfg(target_os = "windows")]
+use arboard::SetExtWindows;
 
 /// 计算文本的 SHA-256 摘要，用于在内存中追踪剪贴板内容而不额外滞留明文副本
 pub fn sha256_digest(text: &str) -> [u8; 32] {
@@ -33,7 +35,22 @@ pub fn copy_to_clipboard(text: &str, concealed: bool) -> Result<[u8; 32], String
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        if concealed {
+            clipboard
+                .set()
+                .exclude_from_monitoring()
+                .text(text.to_owned())
+                .map_err(|e| format!("剪贴板写入失败：{}", e))?;
+        } else {
+            clipboard
+                .set_text(text.to_owned())
+                .map_err(|e| format!("剪贴板写入失败：{}", e))?;
+        }
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = concealed;
         clipboard

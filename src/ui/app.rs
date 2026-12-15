@@ -1,5 +1,6 @@
+use iced::event::{self, Event, Status};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
-use iced::widget::{text_editor, text_input};
+use iced::widget::{operation, text_editor, Id};
 use iced::{time, window, Element, Subscription, Task};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -154,12 +155,39 @@ enum Screen {
     },
 }
 
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if let Screen::Locked {
+            password_input,
+            confirm_input,
+            ..
+        } = self
+        {
+            password_input.zeroize();
+            confirm_input.zeroize();
+        }
+    }
+}
+
 pub struct RPassApp {
     vault_path: PathBuf,
     screen: Screen,
     clipboard_tracker: Option<ClipboardTracker>,
     window_focused: bool,
     secure_input: SecureInputGuard,
+}
+
+impl Drop for RPassApp {
+    fn drop(&mut self) {
+        // 退出进程时立即清理尚未过期的敏感密码剪贴板，避免 20 秒倒计时随进程销毁导致密码滞留
+        if let Some(tracker) = self.clipboard_tracker.take() {
+            clear_clipboard_if_matches(&tracker.sha256);
+        }
+    }
+}
+
+fn focus_input(id: &'static str) -> Task<Message> {
+    operation::focus(Id::new(id))
 }
 
 /// 单次移交解锁会话句柄，避免 `Message: Clone` 在内存中复制主密钥或明文载荷
@@ -271,7 +299,7 @@ impl RPassApp {
             secure_input,
         };
         // 启动瞬间自动聚焦主密码输入框，打开即输密码
-        let focus_task = text_input::focus(text_input::Id::new(LOCK_PWD_ID));
+        let focus_task = focus_input(LOCK_PWD_ID);
         (app, focus_task)
     }
 
@@ -289,7 +317,14 @@ impl RPassApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let key_sub = keyboard::on_key_press(handle_global_hotkey);
+        let key_sub = event::listen_with(|ev, status, _window_id| {
+            if status == Status::Ignored {
+                if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ev {
+                    return handle_global_hotkey(key, modifiers);
+                }
+            }
+            None
+        });
         let win_sub = window::events().map(|(_id, event)| Message::WindowEvent(event));
 
         let needs_timer = matches!(self.screen, Screen::Unlocked { .. })
@@ -344,7 +379,7 @@ impl RPassApp {
             }
 
             Message::FocusConfirmPassword => {
-                text_input::focus(text_input::Id::new(LOCK_CONFIRM_ID))
+                focus_input(LOCK_CONFIRM_ID)
             }
 
             Message::SubmitUnlock => {
@@ -361,7 +396,7 @@ impl RPassApp {
                     }
                     if password_input.is_empty() {
                         *error_msg = Some("请输入主密码".to_string());
-                        return text_input::focus(text_input::Id::new(LOCK_PWD_ID));
+                        return focus_input(LOCK_PWD_ID);
                     }
                     if !vault_exists {
                         if password_input.chars().count() < 6 {
@@ -370,16 +405,14 @@ impl RPassApp {
                         }
                         if password_input != confirm_input {
                             *error_msg = Some("两次输入的主密码不一致，请重新确认".to_string());
-                            return text_input::focus(text_input::Id::new(LOCK_CONFIRM_ID));
+                            return focus_input(LOCK_CONFIRM_ID);
                         }
                     }
 
                     *busy = true;
                     *error_msg = None;
 
-                    let mut pwd_copy = password_input.clone();
-                    password_input.zeroize();
-                    password_input.clear();
+                    let mut pwd_owned = std::mem::take(password_input);
                     confirm_input.zeroize();
                     confirm_input.clear();
 
@@ -388,11 +421,11 @@ impl RPassApp {
                         async move {
                             tokio::task::spawn_blocking(move || {
                                 let res = if vault_exists {
-                                    VaultSession::unlock(path, &pwd_copy)
+                                    VaultSession::unlock(path, &pwd_owned)
                                 } else {
-                                    VaultSession::create_new(path, &pwd_copy)
+                                    VaultSession::create_new(path, &pwd_owned)
                                 };
-                                pwd_copy.zeroize();
+                                pwd_owned.zeroize();
                                 res.map(SessionHandle::new).map_err(|e| e.to_string())
                             })
                             .await
@@ -433,9 +466,9 @@ impl RPassApp {
                     // 解锁后自动关闭 SecureEventInput，恢复中文输入法以方便搜索与编辑备注
                     self.sync_secure_input();
                     if is_empty {
-                        text_input::focus(text_input::Id::new(EDITOR_TITLE_ID))
+                        focus_input(EDITOR_TITLE_ID)
                     } else {
-                        text_input::focus(text_input::Id::new(SEARCH_INPUT_ID))
+                        focus_input(SEARCH_INPUT_ID)
                     }
                 }
                 Err(err) => {
@@ -446,7 +479,7 @@ impl RPassApp {
                         error_msg: Some(err),
                     };
                     self.sync_secure_input();
-                    text_input::focus(text_input::Id::new(LOCK_PWD_ID))
+                    focus_input(LOCK_PWD_ID)
                 }
             },
 
@@ -467,7 +500,7 @@ impl RPassApp {
                         *armed_delete = None;
                         *status_error = None;
                     }
-                    return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                    return focus_input(SEARCH_INPUT_ID);
                 }
                 Task::none()
             }
@@ -497,12 +530,12 @@ impl RPassApp {
                     search_query.clear();
                     *selected_row = 0;
                 }
-                text_input::focus(text_input::Id::new(SEARCH_INPUT_ID))
+                focus_input(SEARCH_INPUT_ID)
             }
 
             Message::FocusSearch => {
                 if matches!(self.screen, Screen::Unlocked { .. }) {
-                    text_input::focus(text_input::Id::new(SEARCH_INPUT_ID))
+                    focus_input(SEARCH_INPUT_ID)
                 } else {
                     Task::none()
                 }
@@ -520,7 +553,7 @@ impl RPassApp {
                     *selected_row = 0;
                     *status_error = None;
                 }
-                text_input::focus(text_input::Id::new(SEARCH_INPUT_ID))
+                focus_input(SEARCH_INPUT_ID)
             }
 
             Message::CopyEntryField {
@@ -621,11 +654,11 @@ impl RPassApp {
                     match active_tab {
                         ActiveTab::Passwords => {
                             *draft_mode = Some(DraftMode::Adding(DraftEntry::default()));
-                            return text_input::focus(text_input::Id::new(EDITOR_TITLE_ID));
+                            return focus_input(EDITOR_TITLE_ID);
                         }
                         ActiveTab::Commands => {
                             *cmd_draft_mode = Some(CommandDraftMode::Adding(CommandDraft::default()));
-                            return text_input::focus(text_input::Id::new(CMD_EDITOR_TITLE_ID));
+                            return focus_input(CMD_EDITOR_TITLE_ID);
                         }
                     }
                 }
@@ -651,7 +684,7 @@ impl RPassApp {
                             },
                         });
                         *status_error = None;
-                        return text_input::focus(text_input::Id::new(EDITOR_TITLE_ID));
+                        return focus_input(EDITOR_TITLE_ID);
                     }
                 }
                 Task::none()
@@ -713,7 +746,7 @@ impl RPassApp {
                             if draft.title.trim().is_empty() && draft.username.trim().is_empty() {
                                 *status_error = Some("请至少填写名称或账号".to_string());
                                 *draft_mode = Some(DraftMode::Adding(draft));
-                                return text_input::focus(text_input::Id::new(EDITOR_TITLE_ID));
+                                return focus_input(EDITOR_TITLE_ID);
                             }
                             let entry = Entry::new(
                                 &draft.title,
@@ -733,7 +766,7 @@ impl RPassApp {
                             if draft.title.trim().is_empty() && draft.username.trim().is_empty() {
                                 *status_error = Some("请至少填写名称或账号".to_string());
                                 *draft_mode = Some(DraftMode::Editing { id, draft });
-                                return text_input::focus(text_input::Id::new(EDITOR_TITLE_ID));
+                                return focus_input(EDITOR_TITLE_ID);
                             }
                             if let Err(e) = session.update_entry(
                                 &id,
@@ -750,7 +783,7 @@ impl RPassApp {
                         }
                     }
 
-                    return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                    return focus_input(SEARCH_INPUT_ID);
                 }
                 Task::none()
             }
@@ -764,7 +797,7 @@ impl RPassApp {
                 {
                     *draft_mode = None;
                     *status_error = None;
-                    return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                    return focus_input(SEARCH_INPUT_ID);
                 }
                 Task::none()
             }
@@ -821,7 +854,7 @@ impl RPassApp {
                             },
                         });
                         *status_error = None;
-                        return text_input::focus(text_input::Id::new(CMD_EDITOR_TITLE_ID));
+                        return focus_input(CMD_EDITOR_TITLE_ID);
                     }
                 }
                 Task::none()
@@ -866,7 +899,7 @@ impl RPassApp {
                 {
                     *cmd_draft_mode = None;
                     *status_error = None;
-                    return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                    return focus_input(SEARCH_INPUT_ID);
                 }
                 Task::none()
             }
@@ -943,11 +976,11 @@ impl RPassApp {
                     match active_tab {
                         ActiveTab::Passwords if draft_mode.is_some() => {
                             *draft_mode = None;
-                            return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                            return focus_input(SEARCH_INPUT_ID);
                         }
                         ActiveTab::Commands if cmd_draft_mode.is_some() => {
                             *cmd_draft_mode = None;
-                            return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                            return focus_input(SEARCH_INPUT_ID);
                         }
                         _ => {}
                     }
@@ -957,7 +990,7 @@ impl RPassApp {
                     }
                     if !search_query.is_empty() {
                         search_query.clear();
-                        return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+                        return focus_input(SEARCH_INPUT_ID);
                     }
                     return self.lock_now();
                 }
@@ -970,9 +1003,16 @@ impl RPassApp {
                         self.window_focused = true;
                         self.sync_secure_input();
                     }
-                    window::Event::Unfocused | window::Event::CloseRequested => {
+                    window::Event::Unfocused => {
                         self.window_focused = false;
                         self.sync_secure_input();
+                    }
+                    window::Event::CloseRequested => {
+                        self.window_focused = false;
+                        self.sync_secure_input();
+                        if let Some(tracker) = self.clipboard_tracker.take() {
+                            clear_clipboard_if_matches(&tracker.sha256);
+                        }
                     }
                     _ => {}
                 }
@@ -1163,7 +1203,7 @@ impl RPassApp {
             error_msg: None,
         };
         self.sync_secure_input();
-        text_input::focus(text_input::Id::new(LOCK_PWD_ID))
+        focus_input(LOCK_PWD_ID)
     }
 
     /// 仅当处于锁屏界面且窗口在前台聚焦时开启 macOS 内核安全键盘输入，切到后台或解锁后立即释放
@@ -1221,7 +1261,7 @@ impl RPassApp {
                     if draft.title.trim().is_empty() && cmd_text.trim().is_empty() {
                         *status_error = Some("请至少填写命令名称或命令内容".to_string());
                         *cmd_draft_mode = Some(CommandDraftMode::Adding(draft));
-                        return text_input::focus(text_input::Id::new(CMD_EDITOR_TITLE_ID));
+                        return focus_input(CMD_EDITOR_TITLE_ID);
                     }
                     let item =
                         CommandEntry::new(&draft.title, &draft.category, cmd_text, &draft.note);
@@ -1238,7 +1278,7 @@ impl RPassApp {
                     if draft.title.trim().is_empty() && cmd_text.trim().is_empty() {
                         *status_error = Some("请至少填写命令名称或命令内容".to_string());
                         *cmd_draft_mode = Some(CommandDraftMode::Editing { id, draft });
-                        return text_input::focus(text_input::Id::new(CMD_EDITOR_TITLE_ID));
+                        return focus_input(CMD_EDITOR_TITLE_ID);
                     }
                     if let Err(e) = session.update_command(
                         &id,
@@ -1255,7 +1295,7 @@ impl RPassApp {
                 }
             }
 
-            return text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
+            return focus_input(SEARCH_INPUT_ID);
         }
         Task::none()
     }

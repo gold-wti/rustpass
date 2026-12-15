@@ -12,7 +12,11 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use crate::core::crypto::{
     derive_master_key, open_vault_bytes, seal_vault_bytes, CryptoError, KdfParams, MasterKey,
 };
+use crate::core::generator::random_hex_id;
 use crate::core::model::{CommandEntry, Entry, VaultPayload};
+
+/// 单个加密库文件最大允许尺寸（64 MiB），防止误指向超大文件导致 OOM
+const MAX_VAULT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum StorageError {
@@ -157,6 +161,13 @@ impl VaultSession {
             return Err(StorageError::EmptyMasterPassword);
         }
 
+        let meta = fs::metadata(&path)?;
+        if meta.len() > MAX_VAULT_FILE_BYTES {
+            return Err(StorageError::Crypto(CryptoError::InvalidFormat(
+                "加密库文件体积超出安全上限 (64 MiB)",
+            )));
+        }
+
         let file_bytes = fs::read(&path)?;
         let (master_key, kdf_params, plaintext_bytes) =
             open_vault_bytes(master_password.as_bytes(), &file_bytes)?;
@@ -282,12 +293,14 @@ impl VaultSession {
 
         let encrypted = seal_vault_bytes(&self.master_key, &self.kdf_params, &plaintext)?;
 
-        let tmp_path = with_added_ext(&self.path, "tmp");
+        let tmp_suffix = format!("tmp.{}", random_hex_id());
+        let tmp_path = with_added_ext(&self.path, &tmp_suffix);
         let bak_path = with_added_ext(&self.path, "bak");
 
         {
             let mut opts = OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
+            // 使用 create_new(true) + 随机文件名，防止符号链接跟随攻击或并发写入覆盖
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
                 opts.mode(0o600);
@@ -302,14 +315,28 @@ impl VaultSession {
         }
 
         if self.path.exists() {
-            let _ = fs::copy(&self.path, &bak_path);
-            #[cfg(unix)]
-            if bak_path.exists() {
-                let _ = fs::set_permissions(&bak_path, fs::Permissions::from_mode(0o600));
+            // 使用 0600 权限直接创建并写入备份文件，消除 fs::copy + chmod 之间的权限窗口
+            if let Ok(existing_bytes) = fs::read(&self.path) {
+                let mut bak_opts = OpenOptions::new();
+                bak_opts.write(true).create(true).truncate(true);
+                #[cfg(unix)]
+                {
+                    bak_opts.mode(0o600);
+                }
+                if let Ok(mut bak_file) = bak_opts.open(&bak_path) {
+                    #[cfg(unix)]
+                    {
+                        let _ = bak_file.set_permissions(fs::Permissions::from_mode(0o600));
+                    }
+                    let _ = bak_file.write_all(&existing_bytes);
+                }
             }
         }
 
-        fs::rename(&tmp_path, &self.path)?;
+        if let Err(err) = fs::rename(&tmp_path, &self.path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
 
         #[cfg(unix)]
         {
