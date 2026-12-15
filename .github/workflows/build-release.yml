@@ -1,0 +1,101 @@
+name: Build macOS & Windows Clients
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+          - name: macOS-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            platform: macos
+          - name: Windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Run unit & security tests (native target)
+        if: matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --target ${{ matrix.target }}
+
+      - name: Build release binary (zero warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package macOS .app bundle
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          mkdir -p dist/RPass.app/Contents/MacOS
+          cp assets/macos/Info.plist dist/RPass.app/Contents/Info.plist
+          cp "target/${{ matrix.target }}/release/rpass" dist/RPass.app/Contents/MacOS/rpass
+          chmod +x dist/RPass.app/Contents/MacOS/rpass
+          codesign --force --deep --options runtime --sign - dist/RPass.app
+          codesign --verify --deep --strict dist/RPass.app
+          ditto -c -k --sequesterRsrc --keepParent dist/RPass.app "dist/RPass-${{ matrix.name }}.zip"
+
+      - name: Package Windows executable
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/RPass-Windows | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/rpass.exe" "dist/RPass-Windows/RPass.exe"
+          Copy-Item "README.md" "dist/RPass-Windows/README.md"
+          Compress-Archive -Path "dist/RPass-Windows/*" -DestinationPath "dist/RPass-${{ matrix.name }}.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RPass-${{ matrix.name }}
+          path: dist/RPass-${{ matrix.name }}.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.zip
+          generate_release_notes: true
